@@ -1,3 +1,5 @@
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 # serein-ai-status
 
 A tiny, dependency-free lifecycle hook reporter for the
