@@ -2,11 +2,16 @@
 """Report local agent lifecycle events to SereinAIStatus."""
 
 import argparse
-
 import http.client
 import json
 import os
+from pathlib import Path
+import re
+import signal
+import subprocess
 import sys
+import tempfile
+import time
 
 TIMEOUT_SEC = 0.18
 
@@ -150,6 +155,103 @@ def send_event(event: dict) -> None:
                 pass
 
 
+def pid_path(conv_id):
+    safe_id = re.sub(r"[^A-Za-z0-9_.-]", "_", conv_id)
+    return Path(tempfile.gettempdir()) / f"serein-agy-watch-{safe_id}.pid"
+
+
+def stop_watcher(conv_id):
+    path = pid_path(conv_id)
+    try:
+        pid = int(path.read_text())
+        if pid > 1 and pid != os.getpid():
+            os.kill(pid, signal.SIGTERM)
+    except (OSError, ValueError, OverflowError):
+        pass
+    try:
+        path.unlink()
+    except OSError:
+        pass
+
+
+def start_watcher(conv_id, tool_name=None, cwd=None, db_path=None,
+                  interval=0.25, max_seconds=600.0):
+    stop_watcher(conv_id)
+    command = [sys.executable, os.path.abspath(__file__), "--watch-approval", conv_id,
+               "--detached", "--interval", str(interval), "--max-seconds", str(max_seconds)]
+    for flag, value in (("--tool-name", tool_name), ("--cwd", cwd), ("--db-path", db_path)):
+        if value:
+            command.append(f"{flag}={value}")
+    child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+    try:
+        with pid_path(conv_id).open("x") as record:
+            record.write(str(child.pid))
+    except OSError:
+        child.terminate()
+
+
+def watch_approval(conv_id, tool_name=None, cwd=None, db_path=None,
+                   interval=0.25, max_seconds=600.0, detached=False):
+    import sqlite3
+    from contextlib import closing
+
+    stopped = False
+
+    def stop(signum, frame):
+        nonlocal stopped
+        stopped = True
+
+    signal.signal(signal.SIGTERM, stop)
+    path = pid_path(conv_id)
+    pid = str(os.getpid())
+    if detached:
+        if path.read_text() != pid:
+            return
+    else:
+        stop_watcher(conv_id)
+        with path.open("x") as record:
+            record.write(pid)
+    try:
+        database = (Path(db_path).expanduser() if db_path else
+                    Path.home() / ".gemini/antigravity/conversations" / f"{conv_id}.db")
+        uri = database.absolute().as_uri() + "?mode=ro"
+        event = classify({"cwd": cwd}, event="waiting_approval", session_id=conv_id,
+                         detail_override="等待你的批准")
+        if tool_name:
+            event["toolName"] = tool_name
+        sent_waiting = False
+        start = time.monotonic()
+        while not stopped and time.monotonic() - start < max_seconds:
+            try:
+                with closing(sqlite3.connect(uri, uri=True, timeout=0.05)) as db:
+                    rows = db.execute("SELECT status FROM steps ORDER BY idx DESC LIMIT 8")
+                    statuses = {row[0] for row in rows}
+            except sqlite3.Error:
+                statuses = None
+            if stopped or path.read_text() != pid:
+                break
+            elapsed = time.monotonic() - start
+            if statuses is not None:
+                if 9 in statuses:
+                    if not sent_waiting:
+                        send_event(event)
+                        sent_waiting = True
+                elif sent_waiting:
+                    if statuses & {1, 2}:
+                        send_event(dict(event, state="running", detail="继续执行中"))
+                    break
+                elif elapsed >= 1.5 and statuses and statuses.isdisjoint({1, 2}):
+                    break
+            time.sleep(max(0, min(interval, max_seconds - elapsed)))
+    finally:
+        try:
+            if path.read_text() == pid:
+                path.unlink()
+        except OSError:
+            pass
+
+
 def main() -> None:
     try:
         parser = argparse.ArgumentParser(description=__doc__)
@@ -158,13 +260,34 @@ def main() -> None:
         parser.add_argument("--session-id")
         parser.add_argument("--detail", dest="detail_override")
         parser.add_argument("--active-on-start", action="store_true")
+        parser.add_argument("--watch-approval")
+        parser.add_argument("--detached", action="store_true", help=argparse.SUPPRESS)
+        parser.add_argument("--tool-name")
+        parser.add_argument("--cwd")
+        parser.add_argument("--db-path")
+        parser.add_argument("--interval", type=float, default=0.25)
+        parser.add_argument("--max-seconds", type=float, default=600.0)
         options = parser.parse_args()
+        if options.watch_approval:
+            watch_approval(options.watch_approval, options.tool_name, options.cwd,
+                           options.db_path, options.interval, options.max_seconds, options.detached)
+            return
         raw = "" if sys.stdin.isatty() else sys.stdin.read()
         payload = json.loads(raw) if raw.strip() else {}
         if isinstance(payload, dict):
-            event = classify(payload, **vars(options))
+            name = (options.event or payload.get("hookEventName") or payload.get("hook_event_name")
+                    or payload.get("event") or payload.get("state"))
+            event = classify(payload, options.agent, name, options.session_id,
+                             options.detail_override, options.active_on_start)
             if event:
+                conv_id = event.get("sessionId") if options.agent == "antigravity" else None
+                watch = name == "PreToolUse" and event["state"] != "waiting_approval"
+                if conv_id and not watch and name in ("PreToolUse", "PostToolUse", "Stop", "SessionEnd"):
+                    stop_watcher(conv_id)
                 send_event(event)
+                if conv_id and watch:
+                    start_watcher(conv_id, event.get("toolName"), event.get("projectPath"),
+                                  options.db_path, options.interval, options.max_seconds)
     except Exception:
         pass
     sys.stdout.write("{}\n")
