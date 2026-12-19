@@ -217,3 +217,7 @@ curl -s -X POST http://127.0.0.1:47321/event \
   -H 'Content-Type: application/json' \
   -d '{"agent":"codex","state":"waitingApproval","toolName":"Bash","detail":"Test"}'
 ```
+
+## License & Trademarks
+
+Licensed under the [MIT License](LICENSE) for original plugin code only. Third-party brand names, trademarks, logos, and icons (including Antigravity, Codex, Claude, DeepSeek, OpenCode, VS Code, Magpie, and Rex) are **not** covered by the MIT License and remain the sole property of their respective owners.

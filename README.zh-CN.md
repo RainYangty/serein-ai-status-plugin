@@ -211,3 +211,7 @@ curl -s -X POST http://127.0.0.1:47321/event \
   -H 'Content-Type: application/json' \
   -d '{"agent":"codex","state":"waitingApproval","toolName":"Bash","detail":"Test"}'
 ```
+
+## 开源协议与商标声明
+
+本插件原创源码采用 [MIT License](LICENSE) 开源。所涉及的各第三方品牌名称、商标与图标（包括但不限于 Antigravity、Codex、Claude、DeepSeek、OpenCode、VS Code、Magpie、Rex 等）**不受 MIT 协议涵盖**，其版权与商标权均归各自所有者独有。
