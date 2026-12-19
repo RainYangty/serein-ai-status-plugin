@@ -214,4 +214,4 @@ curl -s -X POST http://127.0.0.1:47321/event \
 
 ## 开源协议与商标声明
 
-本插件原创源码采用 [MIT License](LICENSE) 开源。所涉及的各第三方品牌名称、商标与图标（包括但不限于 Antigravity、Codex、Claude、DeepSeek、OpenCode、VS Code、Magpie、Rex 等）**不受 MIT 协议涵盖**，其版权与商标权均归各自所有者独有。
+本插件原创源码采用 **GNU Affero General Public License v3.0 or later（`AGPL-3.0-or-later`）** 开源，详见 [LICENSE](LICENSE)。所涉及的各第三方品牌名称、商标与图标（包括但不限于 Antigravity、Codex、Claude、DeepSeek、OpenCode、VS Code、Magpie、Rex 等）均已有明确版权归属，**明确不受 AGPL-3.0-or-later 协议涵盖**，其版权与商标权均归各自权利方独有，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

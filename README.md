@@ -220,4 +220,4 @@ curl -s -X POST http://127.0.0.1:47321/event \
 
 ## License & Trademarks
 
-Licensed under the [MIT License](LICENSE) for original plugin code only. Third-party brand names, trademarks, logos, and icons (including Antigravity, Codex, Claude, DeepSeek, OpenCode, VS Code, Magpie, and Rex) are **not** covered by the MIT License and remain the sole property of their respective owners.
+Licensed under the **GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)** for original plugin code only — see [LICENSE](LICENSE). Third-party brand names, trademarks, logos, and icons (including Antigravity, Codex, Claude, DeepSeek, OpenCode, VS Code, Magpie, and Rex) already belong to their respective copyright and trademark owners and are **explicitly excluded from AGPL-3.0-or-later** — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
