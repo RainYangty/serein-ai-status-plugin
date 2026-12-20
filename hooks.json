@@ -1,5 +1,5 @@
 {
-  "serein-ai-status-reporter": {
+  "serein-bar-reporter": {
     "enabled": true,
     "PreInvocation": [
       {

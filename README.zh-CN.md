@@ -1,9 +1,9 @@
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-# serein-ai-status
+# serein-bar
 
 一个极简、零依赖的生命周期 Hook 上报器，服务于
-[SereinAIStatus](https://github.com/RainYangty/SereinAIStatus) macOS 菜单栏应用。
+[SereinBar](https://github.com/RainYangty/SereinBar) macOS 菜单栏应用。
 它把本地代理的事件 —— 思考/规划、工具调用、子代理委派、审批提示、空闲与错误 ——
 通过本机回环 HTTP 转发给菜单栏应用：
 
@@ -12,7 +12,7 @@ POST http://127.0.0.1:47321/event
 ```
 
 仅使用 Python 3 标准库。每次 Hook 调用最多只占用应用 `0.18 s`，绝不会阻塞或导致宿主代理失败，
-并且始终向标准输出打印 `{}`，以满足 Hook 的 stdout 约定。如果 SereinAIStatus 没有运行，
+并且始终向标准输出打印 `{}`，以满足 Hook 的 stdout 约定。如果 SereinBar 没有运行，
 事件会被静默丢弃。
 
 ## 目录结构
@@ -29,11 +29,11 @@ POST http://127.0.0.1:47321/event
 先把上报器安装到一个固定路径（下面的 Hook 片段都会引用它）：
 
 ```sh
-mkdir -p ~/.config/serein-ai-status
-install -m 755 scripts/report_status.py ~/.config/serein-ai-status/report_status.py
+mkdir -p ~/.config/serein-bar
+install -m 755 scripts/report_status.py ~/.config/serein-bar/report_status.py
 ```
 
-SereinAIStatus 的设置视图同样提供与 `HookInstaller` 输出一致的可复制片段。
+SereinBar 的设置视图同样提供与 `HookInstaller` 输出一致的可复制片段。
 
 ### Antigravity
 
@@ -41,7 +41,7 @@ SereinAIStatus 的设置视图同样提供与 `HookInstaller` 输出一致的可
 
 ```sh
 mkdir -p ~/.gemini/config/plugins
-cp -R . ~/.gemini/config/plugins/serein-ai-status
+cp -R . ~/.gemini/config/plugins/serein-bar
 ```
 
 Antigravity 会从该目录读取 `plugin.json` 和 `hooks.json`，并以
@@ -52,31 +52,31 @@ Antigravity 的原生 Hook 不包含单独的 `PermissionRequest` 事件。
 为了仍能呈现审批提示，上报器会在 `PreToolUse` 期间派生一个轻量、脱离父进程、只读的监听器，
 它每 `0.25 s` 轮询一次当前会话的 SQLite 数据库（`steps.status == 9`），
 并在 `PostToolUse` / `Stop` 时立刻取消。它通过 HTTP 上报 `waiting_approval`，
-因此 `SereinAIStatus` 应用始终保持 100% 的纯 Hook 接收方定位。
+因此 `SereinBar` 应用始终保持 100% 的纯 Hook 接收方定位。
 
 ### Codex
 
 Codex CLI `0.177+` 已将 `hooks` 作为 `stable` 功能启用，并移除了 `plugin_hooks`，
-因此 SereinAIStatus 的 Hook 注册在 `~/.codex/hooks.json` 中，而不是打包为 Codex 插件。
-请把下面的片段合并到该文件的顶层 `"hooks"` 键下（这正是 SereinAIStatus 生成的原始结构）：
+因此 SereinBar 的 Hook 注册在 `~/.codex/hooks.json` 中，而不是打包为 Codex 插件。
+请把下面的片段合并到该文件的顶层 `"hooks"` 键下（这正是 SereinBar 生成的原始结构）：
 
 ```json
 {
   "hooks": {
     "SessionStart": [
-      { "hooks": [{ "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-ai-status/report_status.py --agent codex --event SessionStart" }] }
+      { "hooks": [{ "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-bar/report_status.py --agent codex --event SessionStart" }] }
     ],
     "UserPromptSubmit": [
-      { "hooks": [{ "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-ai-status/report_status.py --agent codex --event UserPromptSubmit" }] }
+      { "hooks": [{ "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-bar/report_status.py --agent codex --event UserPromptSubmit" }] }
     ],
     "PreToolUse": [
-      { "matcher": "*", "hooks": [{ "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-ai-status/report_status.py --agent codex --event PreToolUse" }] }
+      { "matcher": "*", "hooks": [{ "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-bar/report_status.py --agent codex --event PreToolUse" }] }
     ],
     "PostToolUse": [
-      { "hooks": [{ "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-ai-status/report_status.py --agent codex --event PostToolUse" }] }
+      { "hooks": [{ "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-bar/report_status.py --agent codex --event PostToolUse" }] }
     ],
     "Stop": [
-      { "hooks": [{ "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-ai-status/report_status.py --agent codex --event Stop" }] }
+      { "hooks": [{ "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-bar/report_status.py --agent codex --event Stop" }] }
     ]
   }
 }
@@ -97,25 +97,25 @@ Codex CLI `0.177+` 已将 `hooks` 作为 `stable` 功能启用，并移除了 `p
 {
   "hooks": {
     "SessionStart": [
-      { "hooks": [{ "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-ai-status/report_status.py --agent claudeCode --event SessionStart" }] }
+      { "hooks": [{ "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-bar/report_status.py --agent claudeCode --event SessionStart" }] }
     ],
     "UserPromptSubmit": [
-      { "hooks": [{ "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-ai-status/report_status.py --agent claudeCode --event UserPromptSubmit" }] }
+      { "hooks": [{ "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-bar/report_status.py --agent claudeCode --event UserPromptSubmit" }] }
     ],
     "PreToolUse": [
-      { "matcher": "*", "hooks": [{ "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-ai-status/report_status.py --agent claudeCode --event PreToolUse" }] }
+      { "matcher": "*", "hooks": [{ "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-bar/report_status.py --agent claudeCode --event PreToolUse" }] }
     ],
     "PostToolUse": [
-      { "hooks": [{ "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-ai-status/report_status.py --agent claudeCode --event PostToolUse" }] }
+      { "hooks": [{ "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-bar/report_status.py --agent claudeCode --event PostToolUse" }] }
     ],
     "Notification": [
-      { "hooks": [{ "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-ai-status/report_status.py --agent claudeCode --event Notification" }] }
+      { "hooks": [{ "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-bar/report_status.py --agent claudeCode --event Notification" }] }
     ],
     "Stop": [
-      { "hooks": [{ "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-ai-status/report_status.py --agent claudeCode --event Stop" }] }
+      { "hooks": [{ "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-bar/report_status.py --agent claudeCode --event Stop" }] }
     ],
     "SessionEnd": [
-      { "hooks": [{ "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-ai-status/report_status.py --agent claudeCode --event SessionEnd" }] }
+      { "hooks": [{ "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-bar/report_status.py --agent claudeCode --event SessionEnd" }] }
     ]
   }
 }
@@ -136,16 +136,16 @@ Codex CLI `0.177+` 已将 `hooks` 作为 `stable` 功能启用，并移除了 `p
 {
   "hooks": {
     "PreInvocation": [
-      { "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-ai-status/report_status.py --agent deepseekHarness --event PreInvocation" }
+      { "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-bar/report_status.py --agent deepseekHarness --event PreInvocation" }
     ],
     "PreToolUse": [
-      { "matcher": "*", "hooks": [{ "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-ai-status/report_status.py --agent deepseekHarness --event PreToolUse" }] }
+      { "matcher": "*", "hooks": [{ "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-bar/report_status.py --agent deepseekHarness --event PreToolUse" }] }
     ],
     "PostToolUse": [
-      { "matcher": "*", "hooks": [{ "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-ai-status/report_status.py --agent deepseekHarness --event PostToolUse" }] }
+      { "matcher": "*", "hooks": [{ "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-bar/report_status.py --agent deepseekHarness --event PostToolUse" }] }
     ],
     "Stop": [
-      { "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-ai-status/report_status.py --agent deepseekHarness --event Stop" }
+      { "type": "command", "command": "SEREIN_HOOK_PORT=47321 python3 ~/.config/serein-bar/report_status.py --agent deepseekHarness --event Stop" }
     ]
   }
 }
@@ -158,13 +158,13 @@ Codex CLI `0.177+` 已将 `hooks` 作为 `stable` 功能启用，并移除了 `p
 把 Hook 负载通过 stdin 传入（或通过命令行参数传入元数据）即可调用上报器：
 
 ```sh
-echo '{"state":"running","cwd":"'"$PWD"'"}' | python3 ~/.config/serein-ai-status/report_status.py --agent opencode --event PostToolUse --session-id "$session"
+echo '{"state":"running","cwd":"'"$PWD"'"}' | python3 ~/.config/serein-bar/report_status.py --agent opencode --event PostToolUse --session-id "$session"
 ```
 
 ## 父级标记委派约定
 
 当某个代理启动另一个代理时（例如 Antigravity 启动 `codex exec`，或一次 `claude -p` 评审），
-请为子进程的**整个生命周期**（包括其 `Stop` 事件）打上标记，这样 SereinAIStatus
+请为子进程的**整个生命周期**（包括其 `Stop` 事件）打上标记，这样 SereinBar
 就能把它归并到父代理之下，而不会多出一个孤立的槽位：
 
 | 变量 | 含义 |

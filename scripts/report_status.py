@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Report local agent lifecycle events to SereinAIStatus."""
+"""Report local agent lifecycle events to SereinBar."""
 
 import argparse
 import http.client

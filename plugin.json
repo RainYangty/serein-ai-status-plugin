@@ -1,7 +1,7 @@
 {
-  "name": "serein-ai-status",
-  "displayName": "Serein AI Status Reporter",
+  "name": "serein-bar",
+  "displayName": "SereinBar",
   "version": "1.0.0",
-  "description": "Real-time lifecycle hook plugin that pushes Antigravity thinking, tool-calling, subagent delegation, approval-needed, and idle states directly to the SereinAIStatus macOS menu bar app (127.0.0.1:47321).",
+  "description": "Real-time lifecycle hook plugin that pushes Antigravity thinking, tool-calling, subagent delegation, approval-needed, and idle states directly to the SereinBar macOS menu bar app (127.0.0.1:47321).",
   "logo": "assets/logo.svg"
 }
