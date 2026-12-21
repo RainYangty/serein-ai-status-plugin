@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 
@@ -89,6 +91,82 @@ class ApprovalTests(unittest.TestCase):
                 pid = int(self.pid.read_text())
                 self.assertEqual(self.hook(name, "ask_question"), expected)
                 self.assert_exited(pid)
+
+
+def _load_report_status():
+    spec = importlib.util.spec_from_file_location("serein_report_status", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class EventMappingTests(unittest.TestCase):
+    """Multi-agent lifecycle event unions (Gemini CLI, Cursor, Windsurf, ...)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.report = _load_report_status()
+
+    def classify(self, event, agent="claudeCode", payload=None, **kwargs):
+        return self.report.classify(payload or {}, agent=agent, event=event, **kwargs)
+
+    def state(self, event, agent="claudeCode", payload=None):
+        result = self.classify(event, agent=agent, payload=payload)
+        self.assertIsNotNone(result, event)
+        return result["state"]
+
+    def test_start_events(self):
+        for event in [
+            "PreInvocation", "UserPromptSubmit", "BeforeAgent", "beforeSubmitPrompt",
+            "pre_user_prompt", "userPromptSubmitted", "TaskStart"
+        ]:
+            self.assertEqual(self.state(event), "running", event)
+
+    def test_tool_events(self):
+        for event in [
+            "PreToolUse", "BeforeTool", "preToolUse", "pre_run_command", "pre_write_code"
+        ]:
+            self.assertIn(self.state(event), ("tool_calling", "delegating"), event)
+        for event in [
+            "PostToolUse", "PostToolUseFailure", "AfterTool", "postToolUse",
+            "post_run_command", "post_write_code"
+        ]:
+            self.assertEqual(self.state(event), "running", event)
+
+    def test_approval_subagent_and_stop_events(self):
+        for event in ["PermissionRequest", "permission_prompt"]:
+            self.assertEqual(self.state(event), "waiting_approval", event)
+        self.assertEqual(self.state("SubagentStart"), "delegating")
+        self.assertEqual(self.state("SubagentStop"), "running")
+        for event in [
+            "Stop", "SessionEnd", "AfterAgent", "stop", "post_cascade_response",
+            "TaskComplete", "sessionEnd"
+        ]:
+            self.assertEqual(self.state(event), "idle", event)
+
+    def test_windsurf_tool_payloads(self):
+        result = self.classify(
+            "pre_run_command",
+            agent="windsurf",
+            payload={"tool_info": {"command_line": "npm test"}},
+        )
+        self.assertEqual(result["state"], "tool_calling")
+        self.assertEqual(result["toolName"], "run_command")
+
+        write = self.classify(
+            "pre_write_code",
+            agent="windsurf",
+            payload={"tool_info": {"path": "main.py"}},
+        )
+        self.assertEqual(write["state"], "tool_calling")
+        self.assertEqual(write["toolName"], "write_code")
+
+    def test_session_start_requires_parent_or_active(self):
+        with mock.patch.dict(os.environ, {"SEREIN_PARENT_AGENT": "", "SEREIN_PARENT_SESSION": ""}):
+            self.assertIsNone(self.classify("SessionStart", agent="cursor"))
+            self.assertIsNone(self.classify("sessionStart", agent="claudeCode"))
+            active = self.classify("sessionStart", agent="copilot", active_on_start=True)
+            self.assertEqual(active["state"], "running")
 
 
 if __name__ == "__main__":

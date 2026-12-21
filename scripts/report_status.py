@@ -25,6 +25,26 @@ DELEGATION_TOOLS = {
     "codex_agent_run",
 }
 
+# Lifecycle event unions across Gemini CLI, Cursor, Windsurf, Copilot CLI,
+# Cline, Qwen Code, Droid and Claude Code.
+SESSION_START_EVENTS = ("SessionStart", "sessionStart")
+START_EVENTS = (
+    "PreInvocation", "UserPromptSubmit", "BeforeAgent", "beforeSubmitPrompt",
+    "pre_user_prompt", "userPromptSubmitted", "TaskStart",
+)
+PRE_TOOL_EVENTS = (
+    "PreToolUse", "BeforeTool", "preToolUse", "pre_run_command", "pre_write_code",
+)
+POST_TOOL_EVENTS = (
+    "PostToolUse", "PostToolUseFailure", "AfterTool", "postToolUse",
+    "post_run_command", "post_write_code",
+)
+APPROVAL_EVENTS = ("PermissionRequest", "permission_prompt")
+STOP_EVENTS = (
+    "Stop", "SessionEnd", "AfterAgent", "stop", "agentStop", "post_cascade_response",
+    "TaskComplete", "sessionEnd",
+)
+
 
 def classify(payload: dict, agent="antigravity", event=None, session_id=None,
              detail_override=None, active_on_start=False):
@@ -48,19 +68,27 @@ def classify(payload: dict, agent="antigravity", event=None, session_id=None,
     tool_name = None
     detail = None
 
-    if event_name == "SessionStart":
+    if event_name in SESSION_START_EVENTS:
         if not (parent or active_on_start):
             return None
-    elif event_name in ("PreInvocation", "UserPromptSubmit"):
+    elif event_name in START_EVENTS:
         state = "running"
         detail = "思考与规划中"
 
-    elif event_name == "PreToolUse":
+    elif event_name in PRE_TOOL_EVENTS:
         tool_call = payload.get("toolCall") or {}
         tool_name = str(tool_call.get("name") or payload.get("tool_name") or payload.get("toolName") or "") or None
         args = tool_call.get("args") or payload.get("tool_input") or {}
         if not isinstance(args, dict):
             args = {}
+        tool_info = payload.get("tool_info")
+        if not args and isinstance(tool_info, dict):
+            args = tool_info
+        if not tool_name:
+            if event_name in ("pre_run_command", "post_run_command"):
+                tool_name = "run_command"
+            elif event_name in ("pre_write_code", "post_write_code"):
+                tool_name = "write_code"
 
         # 1. Calling subagents / external coding agents -> rainbow delegating arc
         if tool_name in DELEGATION_TOOLS:
@@ -75,7 +103,8 @@ def classify(payload: dict, agent="antigravity", event=None, session_id=None,
                 state = "tool_calling"
                 detail = f"调用工具: {mcp_tool or tool_name}"
         elif tool_name in ("run_command", "Bash", "shell"):
-            cmd = str(args.get("CommandLine") or args.get("commandLine") or args.get("command") or "")
+            cmd = str(args.get("CommandLine") or args.get("commandLine")
+                      or args.get("command") or args.get("command_line") or "")
             lower_cmd = cmd.lower()
             if any(k in lower_cmd for k in ("codex exec", "claude -p", "rex run")):
                 state = "delegating"
@@ -90,16 +119,29 @@ def classify(payload: dict, agent="antigravity", event=None, session_id=None,
             state = "tool_calling"
             detail = f"调用工具: {tool_name}" if tool_name else "调用工具中"
 
-    elif event_name == "PostToolUse":
+    elif event_name in POST_TOOL_EVENTS:
         state = "running"
         detail = "分析工具结果"
 
+    elif event_name == "SubagentStart":
+        state = "delegating"
+        detail = "委派子代理"
+    elif event_name in ("SubagentStop", "subagentStop"):
+        state = "running"
+        detail = "子代理已返回"
+    elif event_name == "errorOccurred":
+        state = "error"
+        detail = str(payload.get("error") or payload.get("message") or "执行出错")[:120]
+
+    elif event_name in APPROVAL_EVENTS:
+        state = "waiting_approval"
+        detail = "等待你的批准"
     elif event_name == "Notification":
         notification = payload.get("notification_type") or payload.get("notificationType")
         if notification not in ("permission_prompt", "elicitation_dialog"):
             return None
         state = "waiting_approval"
-    elif event_name in ("Stop", "SessionEnd"):
+    elif event_name in STOP_EVENTS:
         reason = str(payload.get("terminationReason") or payload.get("reason") or "")
         if reason.lower() == "error" or payload.get("error"):
             state = "error"
