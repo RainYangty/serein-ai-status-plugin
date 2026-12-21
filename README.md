@@ -11,6 +11,10 @@ approval prompts, idle and error — to the menu bar app over loopback HTTP:
 POST http://127.0.0.1:47321/event
 ```
 
+`report_status.py` supports lifecycle events across Antigravity, Claude Code, Codex, Gemini CLI,
+Cursor, Windsurf, GitHub Copilot CLI (`agentStop` / `errorOccurred`), Cline, Qwen Code and Droid,
+plus `dsh`, VS Code, Rex and Magpie aliases.
+
 Only the Python 3 standard library is used. Each hook call gives the app 0.18 s,
 never blocks or fails the host agent, and always prints `{}` so hook stdout
 contracts stay satisfied. If SereinBar is not running, events are dropped silently.
@@ -25,6 +29,15 @@ contracts stay satisfied. If SereinBar is not running, events are dropped silent
 | `assets/logo.svg` | Plugin logo |
 
 ## Install
+
+> **Tip — one-click import (recommended).** `SereinBar.app` **v0.1.2+** bundles this plugin
+> (including `scripts/report_status.py`), so you can install everything from the app:
+> open **SereinBar → Settings → Hook / 插件导入 (Hook / Plugin Import)**, then click
+> **导入 / 更新 (Import / Update)** for a single agent or **全部导入 (Import All)**.
+> SereinBar detects which supported agents are installed on this Mac, lists only those, merges
+> hooks safely (preserving existing settings and other tools' hooks, with zero duplicates) and
+> supports one-click removal. The manual instructions below remain for standalone, headless or
+> custom setups.
 
 Install the reporter once to a stable path (the hook snippets below reference it):
 
@@ -129,7 +142,10 @@ Add the same structure to `~/.claude/settings.json` under `"hooks"`, using
 `Notification` is only reported for `permission_prompt` / `elicitation_dialog`;
 other notification types are ignored. `SessionStart` is silent for interactive
 sessions unless a parent tag is set or `--active-on-start` is passed, so opening
-an idle interactive session does not light up the console.
+an idle interactive session does not light up the console. SereinBar's built-in
+importer additionally wires `PostToolUseFailure`, `PermissionRequest`,
+`SubagentStart` and `SubagentStop` for Claude Code (see
+[Supported agents & lifecycle events](#supported-agents--lifecycle-events)).
 
 ### DeepSeek Harness (`dsh`)
 
@@ -166,6 +182,27 @@ Pipe the hook payload on stdin (or pass metadata via flags) to the reporter:
 echo '{"state":"running","cwd":"'"$PWD"'"}' | python3 ~/.config/serein-bar/report_status.py --agent opencode --event PostToolUse --session-id "$session"
 ```
 
+## Supported agents & lifecycle events
+
+`report_status.py` normalizes lifecycle events across every auto-importable agent:
+
+| Agent | `--agent` | Lifecycle hooks |
+|---|---|---|
+| Antigravity | `antigravity` (default) | `PreInvocation`, `PreToolUse`, `PostToolUse`, `Stop` + detached approval watcher |
+| Claude Code | `claudeCode` | `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`, `Notification`, `Stop`, `SubagentStart`, `SubagentStop`, `SessionEnd` |
+| Codex | `codex` | `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop` |
+| Gemini CLI | `geminiCLI` | `SessionStart`, `BeforeAgent`, `BeforeTool`, `AfterTool`, `Notification`, `AfterAgent`, `SessionEnd` |
+| Cursor | `cursor` | `beforeSubmitPrompt`, `preToolUse`, `postToolUse`, `stop` |
+| Windsurf | `windsurf` | `pre_user_prompt`, `pre_run_command`, `post_run_command`, `pre_write_code`, `post_write_code`, `post_cascade_response` |
+| GitHub Copilot CLI | `copilot` | `sessionStart`, `userPromptSubmitted`, `preToolUse`, `postToolUse`, `agentStop`, `subagentStop`, `errorOccurred`, `sessionEnd` |
+| Cline | `cline` | `TaskStart`, `PreToolUse`, `PostToolUse`, `TaskComplete` |
+| Qwen Code | `qwenCode` | Claude Code hook set |
+| Droid | `droid` | Claude Code hook set |
+
+For GitHub Copilot CLI, `agentStop` is treated like `Stop` (`idle`, or `error` when the payload
+reports a failure) and `errorOccurred` reports `error` directly. Events the reporter does not
+recognize are ignored silently, so a host agent is never blocked or broken.
+
 ## Parent-tag delegation convention
 
 When an agent spawns another agent (for example Antigravity starts `codex exec`
@@ -193,21 +230,25 @@ in the hook payload as `parentAgent` / `parentSessionId`.
 
 | Flag | Default | Notes |
 |---|---|---|
-| `--agent` | `antigravity` | `claudeCode`, `codex`, `antigravity`, `opencode`, `vscode`, `deepseekHarness`, `rex`, `magpie` |
+| `--agent` | `antigravity` | `antigravity`, `claudeCode`, `codex`, `opencode`, `geminiCLI`, `cursor`, `windsurf`, `copilot`, `cline`, `qwenCode`, `droid`, `vscode`, `deepseekHarness`, `rex`, `magpie` |
 | `--event` | payload | Overrides `hookEventName` / `hook_event_name` / `event` / `state` |
 | `--session-id` | payload | Overrides `conversationId` / `session_id` / `sessionId` / `thread_id` |
 | `--detail` | payload | Overrides the human-readable detail text |
 | `--active-on-start` | off | Makes `SessionStart` visible for interactive sessions |
 | `SEREIN_HOOK_PORT` | `47321` | Receiver port on `127.0.0.1` |
 
-Classification: `PreInvocation` / `UserPromptSubmit` → `running`; `PreToolUse` →
-`delegating` (subagent/CLI delegation tools), `waiting_approval` (question tools)
-or `tool_calling`; `PostToolUse` → `running`; `Notification`
-(`permission_prompt`, `elicitation_dialog`) → `waiting_approval`;
-`Stop` / `SessionEnd` → `idle` (or `error` when the payload reports an error).
-Explicit states `running`, `tool_calling`, `delegating`, `waiting_approval`,
-`idle`, `error` are forwarded as-is. For Antigravity, approval prompts are
-detected by the detached watcher described above rather than a hook event.
+Classification: `PreInvocation` / `UserPromptSubmit` / `BeforeAgent` / `beforeSubmitPrompt` /
+`pre_user_prompt` / `userPromptSubmitted` / `TaskStart` → `running`; `PreToolUse` / `BeforeTool` /
+`preToolUse` / `pre_run_command` / `pre_write_code` → `delegating` (subagent/CLI delegation
+tools), `waiting_approval` (question tools) or `tool_calling`; `PostToolUse` /
+`PostToolUseFailure` / `AfterTool` / `postToolUse` / `post_run_command` / `post_write_code` →
+`running`; `PermissionRequest` / `Notification` (`permission_prompt`, `elicitation_dialog`) →
+`waiting_approval`; `SubagentStart` → `delegating`; `SubagentStop` / `subagentStop` → `running`;
+`errorOccurred` → `error`; `Stop` / `SessionEnd` / `AfterAgent` / `stop` / `agentStop` /
+`post_cascade_response` / `TaskComplete` / `sessionEnd` → `idle` (or `error` when the payload
+reports an error). Explicit states `running`, `tool_calling`, `delegating`, `waiting_approval`,
+`idle`, `error` are forwarded as-is. For Antigravity, approval prompts are detected by the
+detached watcher described above rather than a hook event.
 
 ## Verify
 
