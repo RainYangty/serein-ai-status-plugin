@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Report local agent lifecycle events to SereinBar."""
 
+from __future__ import annotations
+
 import argparse
 import http.client
 import json
 import os
 from pathlib import Path
 import re
+import select
 import signal
 import subprocess
 import sys
@@ -30,39 +33,61 @@ DELEGATION_TOOLS = {
 SESSION_START_EVENTS = ("SessionStart", "sessionStart")
 START_EVENTS = (
     "PreInvocation", "UserPromptSubmit", "BeforeAgent", "beforeSubmitPrompt",
-    "pre_user_prompt", "userPromptSubmitted", "TaskStart",
+    "pre_user_prompt", "userPromptSubmitted", "TaskStart", "TaskResume",
 )
 PRE_TOOL_EVENTS = (
     "PreToolUse", "BeforeTool", "preToolUse", "pre_run_command", "pre_write_code",
+    "beforeShellExecution", "beforeMCPExecution", "beforeReadFile",
 )
 POST_TOOL_EVENTS = (
     "PostToolUse", "PostToolUseFailure", "AfterTool", "postToolUse",
     "post_run_command", "post_write_code",
+    "afterShellExecution", "afterMCPExecution", "afterFileEdit",
 )
 APPROVAL_EVENTS = ("PermissionRequest", "permission_prompt")
 STOP_EVENTS = (
     "Stop", "SessionEnd", "AfterAgent", "stop", "agentStop", "post_cascade_response",
-    "TaskComplete", "sessionEnd",
+    "TaskComplete", "sessionEnd", "afterAgentResponse", "TaskCancel",
 )
+
+
+def as_str(value):
+    """Return value only when it is a non-empty string (safe for JSON payloads)."""
+    return value if isinstance(value, str) and value else None
 
 
 def classify(payload: dict, agent="antigravity", event=None, session_id=None,
              detail_override=None, active_on_start=False):
-    parent = (os.getenv("SEREIN_PARENT_AGENT", "").strip()
-              or str(payload.get("parentAgent") or "").strip())
-    parent_session = (os.getenv("SEREIN_PARENT_SESSION", "").strip()
-                      or str(payload.get("parentSessionId") or "").strip())
+    parent = (as_str(os.getenv("SEREIN_PARENT_AGENT", "").strip())
+              or as_str(payload.get("parentAgent")) or "")
+    parent_session = (as_str(os.getenv("SEREIN_PARENT_SESSION", "").strip())
+                      or as_str(payload.get("parentSessionId")) or "")
     event_name = (event or payload.get("hookEventName") or payload.get("hook_event_name")
                   or payload.get("event") or payload.get("state"))
-    conv_id = (session_id or payload.get("conversationId") or payload.get("session_id")
-               or payload.get("sessionId") or payload.get("thread_id"))
-    cwd = payload.get("cwd") or payload.get("projectPath")
+    conv_id = as_str(session_id)
+    if not conv_id:
+        for candidate in (
+            payload.get("conversationId"),
+            payload.get("conversation_id"),
+            payload.get("session_id"),
+            payload.get("sessionId"),
+            payload.get("thread_id"),
+            payload.get("trajectory_id"),
+            payload.get("taskId"),
+        ):
+            conv_id = as_str(candidate)
+            if conv_id:
+                break
+    cwd = as_str(payload.get("cwd")) or as_str(payload.get("projectPath"))
     if not cwd and agent == "claudeCode":
-        cwd = os.getenv("CLAUDE_PROJECT_DIR")
+        cwd = as_str(os.getenv("CLAUDE_PROJECT_DIR"))
     if not cwd:
-        workspaces = payload.get("workspacePaths") or []
-        if isinstance(workspaces, list) and workspaces:
-            cwd = workspaces[0]
+        for workspaces_key in ("workspacePaths", "workspace_roots"):
+            workspaces = payload.get(workspaces_key)
+            if isinstance(workspaces, list) and workspaces:
+                cwd = as_str(workspaces[0])
+                if cwd:
+                    break
 
     state = "running"
     tool_name = None
@@ -76,8 +101,12 @@ def classify(payload: dict, agent="antigravity", event=None, session_id=None,
         detail = "思考与规划中"
 
     elif event_name in PRE_TOOL_EVENTS:
-        tool_call = payload.get("toolCall") or {}
-        tool_name = str(tool_call.get("name") or payload.get("tool_name") or payload.get("toolName") or "") or None
+        tool_call = payload.get("toolCall")
+        if not isinstance(tool_call, dict):
+            tool_call = {}
+        tool_name = (as_str(tool_call.get("name"))
+                     or as_str(payload.get("tool_name"))
+                     or as_str(payload.get("toolName")))
         args = tool_call.get("args") or payload.get("tool_input") or {}
         if not isinstance(args, dict):
             args = {}
@@ -131,7 +160,8 @@ def classify(payload: dict, agent="antigravity", event=None, session_id=None,
         detail = "子代理已返回"
     elif event_name == "errorOccurred":
         state = "error"
-        detail = str(payload.get("error") or payload.get("message") or "执行出错")[:120]
+        detail = (as_str(payload.get("error")) or as_str(payload.get("message"))
+                  or "执行出错")[:120]
 
     elif event_name in APPROVAL_EVENTS:
         state = "waiting_approval"
@@ -143,9 +173,11 @@ def classify(payload: dict, agent="antigravity", event=None, session_id=None,
         state = "waiting_approval"
     elif event_name in STOP_EVENTS:
         reason = str(payload.get("terminationReason") or payload.get("reason") or "")
-        if reason.lower() == "error" or payload.get("error"):
+        status = str(payload.get("status") or "").lower()
+        if reason.lower() == "error" or payload.get("error") or status == "error":
             state = "error"
-            detail = str(payload.get("error") or "执行出错")[:120]
+            detail = (as_str(payload.get("error")) or as_str(payload.get("message"))
+                      or "执行出错")[:120]
         else:
             state = "idle"
             detail = "已完成"
@@ -155,7 +187,7 @@ def classify(payload: dict, agent="antigravity", event=None, session_id=None,
     else:
         return None
 
-    detail = detail_override or payload.get("detail") or detail
+    detail = as_str(detail_override) or as_str(payload.get("detail")) or detail
     out = {"agent": agent, "state": state, "isSubagent": bool(parent or payload.get("isSubagent"))}
     if parent:
         out["parentAgent"] = parent
@@ -168,15 +200,22 @@ def classify(payload: dict, agent="antigravity", event=None, session_id=None,
     if detail:
         out["detail"] = detail
     if conv_id:
-        out["sessionId"] = str(conv_id)
+        out["sessionId"] = conv_id
     return out
 
 
-def send_event(event: dict) -> None:
+_active_port = None
+
+
+def current_port() -> int:
+    return _active_port or int(os.getenv("SEREIN_HOOK_PORT", "47321"))
+
+
+def send_event(event: dict, port=None) -> None:
     body = json.dumps(event, ensure_ascii=False).encode("utf-8")
     conn = None
     try:
-        conn = http.client.HTTPConnection("127.0.0.1", int(os.getenv("SEREIN_HOOK_PORT", "47321")), timeout=TIMEOUT_SEC)
+        conn = http.client.HTTPConnection("127.0.0.1", port or current_port(), timeout=TIMEOUT_SEC)
         conn.request(
             "POST",
             "/event",
@@ -202,12 +241,37 @@ def pid_path(conv_id):
     return Path(tempfile.gettempdir()) / f"serein-agy-watch-{safe_id}.pid"
 
 
+def read_pid_file(path):
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return None
+
+
+def process_command(pid):
+    for ps in ("ps", "/bin/ps"):
+        try:
+            result = subprocess.run(
+                [ps, "-o", "command=", "-p", str(pid)],
+                capture_output=True, text=True, timeout=1, check=False,
+            )
+        except FileNotFoundError:
+            continue
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        return result.stdout or ""
+    return ""
+
+
 def stop_watcher(conv_id):
     path = pid_path(conv_id)
     try:
-        pid = int(path.read_text())
-        if pid > 1 and pid != os.getpid():
-            os.kill(pid, signal.SIGTERM)
+        raw_pid = read_pid_file(path)
+        if raw_pid:
+            pid = int(raw_pid)
+            if (pid > 1 and pid != os.getpid()
+                    and "report_status.py" in process_command(pid)):
+                os.kill(pid, signal.SIGTERM)
     except (OSError, ValueError, OverflowError):
         pass
     try:
@@ -220,7 +284,8 @@ def start_watcher(conv_id, tool_name=None, cwd=None, db_path=None,
                   interval=0.25, max_seconds=600.0):
     stop_watcher(conv_id)
     command = [sys.executable, os.path.abspath(__file__), "--watch-approval", conv_id,
-               "--detached", "--interval", str(interval), "--max-seconds", str(max_seconds)]
+               "--detached", "--interval", str(interval), "--max-seconds", str(max_seconds),
+               "--port", str(current_port())]
     for flag, value in (("--tool-name", tool_name), ("--cwd", cwd), ("--db-path", db_path)):
         if value:
             command.append(f"{flag}={value}")
@@ -248,7 +313,7 @@ def watch_approval(conv_id, tool_name=None, cwd=None, db_path=None,
     path = pid_path(conv_id)
     pid = str(os.getpid())
     if detached:
-        if path.read_text() != pid:
+        if read_pid_file(path) != pid:
             return
     else:
         stop_watcher(conv_id)
@@ -271,7 +336,7 @@ def watch_approval(conv_id, tool_name=None, cwd=None, db_path=None,
                     statuses = {row[0] for row in rows}
             except sqlite3.Error:
                 statuses = None
-            if stopped or path.read_text() != pid:
+            if stopped or read_pid_file(path) != pid:
                 break
             elapsed = time.monotonic() - start
             if statuses is not None:
@@ -288,17 +353,77 @@ def watch_approval(conv_id, tool_name=None, cwd=None, db_path=None,
             time.sleep(max(0, min(interval, max_seconds - elapsed)))
     finally:
         try:
-            if path.read_text() == pid:
+            if read_pid_file(path) == pid:
                 path.unlink()
         except OSError:
             pass
 
 
+def emit_stdout(agent: str, event: str | None) -> None:
+    if agent == "cursor":
+        payload = {"continue": True}
+    elif agent == "cline":
+        payload = {"cancel": False}
+    else:
+        payload = {}
+    sys.stdout.write(json.dumps(payload) + "\n")
+    sys.stdout.flush()
+
+
+def read_stdin_payload() -> str:
+    """Read JSON from stdin without blocking when the host keeps stdin open."""
+    try:
+        if sys.stdin.isatty():
+            return ""
+    except (OSError, ValueError):
+        return ""
+    chunks = []
+    deadline = time.monotonic() + 1.0
+    while time.monotonic() < deadline:
+        try:
+            ready, _, _ = select.select([sys.stdin], [], [], 0.1)
+        except (OSError, ValueError, TypeError, AttributeError):
+            try:
+                return sys.stdin.read()
+            except (OSError, ValueError):
+                return ""
+        if not ready:
+            break
+        try:
+            fd = sys.stdin.fileno()
+        except (OSError, ValueError, AttributeError):
+            try:
+                return sys.stdin.read()
+            except (OSError, ValueError):
+                return ""
+        try:
+            chunk = os.read(fd, 65536)
+        except (BlockingIOError, InterruptedError):
+            continue
+        except (OSError, ValueError):
+            break
+        if not chunk:
+            break
+        chunks.append(chunk)
+        raw = b"".join(chunks).decode("utf-8", errors="replace")
+        if raw.strip():
+            try:
+                json.loads(raw)
+                return raw
+            except ValueError:
+                pass
+    return b"".join(chunks).decode("utf-8", errors="replace") if chunks else ""
+
+
 def main() -> None:
+    agent = "antigravity"
+    event_name = None
+    global _active_port
     try:
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("--agent", default="antigravity")
         parser.add_argument("--event")
+        parser.add_argument("--port", type=int, default=None)
         parser.add_argument("--session-id")
         parser.add_argument("--detail", dest="detail_override")
         parser.add_argument("--active-on-start", action="store_true")
@@ -309,16 +434,20 @@ def main() -> None:
         parser.add_argument("--db-path")
         parser.add_argument("--interval", type=float, default=0.25)
         parser.add_argument("--max-seconds", type=float, default=600.0)
-        options = parser.parse_args()
+        options, _ = parser.parse_known_args()
+        agent = options.agent
+        _active_port = options.port or int(os.getenv("SEREIN_HOOK_PORT", "47321"))
         if options.watch_approval:
             watch_approval(options.watch_approval, options.tool_name, options.cwd,
                            options.db_path, options.interval, options.max_seconds, options.detached)
             return
-        raw = "" if sys.stdin.isatty() else sys.stdin.read()
+        raw = read_stdin_payload()
         payload = json.loads(raw) if raw.strip() else {}
         if isinstance(payload, dict):
             name = (options.event or payload.get("hookEventName") or payload.get("hook_event_name")
                     or payload.get("event") or payload.get("state"))
+            if isinstance(name, str):
+                event_name = name
             event = classify(payload, options.agent, name, options.session_id,
                              options.detail_override, options.active_on_start)
             if event:
@@ -332,8 +461,11 @@ def main() -> None:
                                   options.db_path, options.interval, options.max_seconds)
     except Exception:
         pass
-    sys.stdout.write("{}\n")
-    sys.stdout.flush()
+    finally:
+        try:
+            emit_stdout(agent, event_name)
+        except (BrokenPipeError, OSError):
+            pass
 
 
 if __name__ == "__main__":
